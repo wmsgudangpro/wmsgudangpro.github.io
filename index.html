@@ -1689,6 +1689,21 @@
       </div>
     </div>
 
+    <div class="modal-bg" id="skuFormatModalBg">
+      <div class="modal" style="max-width:min(420px,94vw);">
+        <h3>⚙️ Format SKU Otomatis</h3>
+        <div style="margin:6px 0 12px;font-size:12px;color:var(--ink-dim);">SKU dibuat berurutan: awalan + nomor (contoh BRG-00001). Nomornya berlaku untuk semua cabang dan tidak pernah dipakai dua kali. Barang yang sudah ada tidak berubah.</div>
+        <div class="field"><label>Awalan</label><input type="text" id="skuPrefix" maxlength="12" class="mono" oninput="previewFormatSku()"></div>
+        <div class="field"><label>Jumlah digit nomor (3–8)</label><input type="number" id="skuDigits" min="3" max="8" oninput="previewFormatSku()"></div>
+        <div class="field"><label>Nomor berikutnya</label><input type="number" id="skuNext" min="1" oninput="previewFormatSku()"></div>
+        <div id="skuPreview" class="mono" style="margin:8px 0;font-weight:600;"></div>
+        <div class="modal-actions">
+          <button class="btn ghost" onclick="tutupFormatSku()">Batal</button>
+          <button class="btn" onclick="simpanFormatSku()">Simpan</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-bg" id="detailBiayaUnitModalBg">
       <div class="modal" style="max-width:min(720px,94vw);">
         <h3 id="detailBiayaUnitTitle">Detail Pengambilan</h3>
@@ -2563,6 +2578,20 @@
         <button class="btn danger" onclick="restoreAllData()">⬆️ Restore dari File</button>
         <div id="restoreStatus" style="margin-top:10px;font-size:13px;color:var(--ink-dim);"></div>
       </div>
+
+      <div class="panel" style="border:1px solid var(--danger);">
+        <h3>🧹 Bersihkan Data (Super Admin)</h3>
+        <div class="desc" style="margin-bottom:12px;color:var(--danger);"><b>Perhatian:</b> menghapus dokumen di Firebase <b>secara permanen</b>, untuk semua cabang dan semua pengguna. Tidak ada tempat sampah dan tidak ada backup otomatis. Akun login dan Kelola Cabang <b>tidak</b> ikut terhapus. Untuk membuang data uji coba, urutan yang aman: (1) unduh backup, (2) hapus, (3) Restore file backup bersih yang dibuat sebelum uji coba (jika ada) supaya stok dan transaksi tetap konsisten.</div>
+        <div id="bersihDaftar"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
+          <button class="btn ghost" onclick="hitungBersihData()">🔢 Hitung Jumlah Data</button>
+          <button class="btn" onclick="unduhBackupSebelumBersih()">1. Unduh Backup Dulu</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer;"><input type="checkbox" id="bersihYakinBackup"> Saya sudah menyimpan file backup di tempat yang aman</label>
+        <div class="field" style="max-width:320px;margin-bottom:12px;"><label>2. Ketik <b>HAPUS DATA</b> untuk melanjutkan</label><input type="text" id="bersihKonfirmasi" autocomplete="off" placeholder="HAPUS DATA"></div>
+        <button class="btn danger" onclick="jalankanBersihkanData()">🗑 Hapus Data Terpilih</button>
+        <div id="bersihStatus" style="margin-top:10px;font-size:13px;color:var(--ink-dim);"></div>
+      </div>
     </section>
 
     <!-- PENGATURAN TAMPILAN -->
@@ -2639,7 +2668,7 @@
   <div class="modal">
     <h3 id="itemModalTitle">Tambah Barang</h3>
     <input type="hidden" id="itemId">
-    <div class="field" style="margin-bottom:10px;"><label>Kode</label><input type="text" id="itemKode" class="mono"></div>
+    <div class="field" style="margin-bottom:10px;"><label>Kode / SKU <button type="button" class="btn ghost" id="itemSkuFormatBtn" style="padding:1px 8px;font-size:11px;margin-left:6px;" onclick="bukaFormatSku()">⚙️ Format SKU</button></label><input type="text" id="itemKode" class="mono" placeholder="Kosongkan untuk SKU otomatis"><div id="itemKodeHint" style="font-size:11px;color:var(--ink-dim);margin-top:4px;"></div></div>
     <div class="field" style="margin-bottom:10px;"><label>Nama</label><input type="text" id="itemNama"></div>
     <div class="field" style="margin-bottom:10px;"><label>Riwayat Nama Acuan (otomatis dari tiap barang masuk, ikut FIFO)</label><div id="itemAcuanHistori" style="font-size:12px;color:var(--ink-dim);padding:8px 10px;background:#FAF9F6;border:1px solid var(--border);border-radius:6px;min-height:20px;">-</div></div>
     <div class="field" style="margin-bottom:10px;"><label>Kategori</label><input type="text" id="itemKategori" placeholder="mis. Spare Part / Consumable"></div>
@@ -3120,6 +3149,26 @@ function namaBarangDenganAcuan(it) {
   const ac = acuanUntukNota(it);
   if (!ac || ac.toLowerCase() === String(nama).trim().toLowerCase()) return esc(nama);
   return esc(nama) + '<br><span style="font-size:10px;color:#555;">Acuan: ' + esc(ac) + '</span>';
+}
+// Baris kecil "Acuan: X" untuk ditaruh DI BAWAH nama barang di layar. Kosong kalau tidak ada acuan / sama dengan nama.
+// opsi.semua = true: tambahkan juga acuan lain milik barang itu (acuanList), dipakai di form.
+function _acuanBawahNamaHtml(it, opsi) {
+  if (!it) return '';
+  let ac = ''; try { ac = acuanUntukNota(it); } catch (_) {}
+  const nama = String(it.nama || '').trim().toLowerCase();
+  if (!ac || ac.toLowerCase() === nama) return '';
+  let lain = '';
+  if (opsi && opsi.semua) {
+    const daftar = (it.acuanList || []).map(a => String(a || '').trim()).filter(a => a && a.toLowerCase() !== ac.toLowerCase());
+    if (daftar.length) lain = ` <span style="opacity:.8;">· acuan lain: ${esc(daftar.join(', '))}</span>`;
+  }
+  return `<div style="font-size:11px;color:var(--ink-dim);margin:2px 0 3px;">Acuan: <b>${esc(ac)}</b>${lain}</div>`;
+}
+// Untuk teks WA / teks polos: " (acuan: X)" — kosong kalau tidak ada acuan atau sama dengan nama barang
+function _acuanTeks(it) {
+  let ac = ''; try { ac = acuanUntukNota(it); } catch (_) {}
+  const nama = String((it && it.nama) || '').trim().toLowerCase();
+  return (ac && ac.toLowerCase() !== nama) ? ` (acuan: ${ac})` : '';
 }
 // Versi teks polos (untuk Excel): Nama [Acuan: ...]
 function namaDanAcuanTeks(it) {
@@ -4840,7 +4889,7 @@ function shareWARingkasanDashboard() {
   const lowRows = (window._lowStockSorted || []).slice(0, 5);
   if (lowRows.length) {
     text += `\n*⚠️ Barang Paling Kritis:*\n`;
-    lowRows.forEach((it, i) => { text += `${i + 1}. ${it.nama} — sisa ${it.saldo ?? 0} (min ${it.stokMinimum ?? 0})\n`; });
+    lowRows.forEach((it, i) => { text += `${i + 1}. ${it.nama}${_acuanTeks(it)} — sisa ${it.saldo ?? 0} (min ${it.stokMinimum ?? 0})\n`; });
   }
   window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
 }
@@ -4995,7 +5044,7 @@ function gatherRingkasanDashboardRows() {
     { label: 'Keluar Hari Ini', value: ambil('statOutToday') },
   ];
   const lowRows = (window._lowStockSorted || []).slice(0, 5);
-  lowRows.forEach((it, i) => rows.push({ label: `⚠️ Kritis #${i + 1}: ${it.nama}`, value: `sisa ${it.saldo ?? 0} (min ${it.stokMinimum ?? 0})` }));
+  lowRows.forEach((it, i) => rows.push({ label: `⚠️ Kritis #${i + 1}: ${it.nama}${_acuanTeks(it)}`, value: `sisa ${it.saldo ?? 0} (min ${it.stokMinimum ?? 0})` }));
   return rows;
 }
 const RINGKASAN_DASHBOARD_KOLOM = [{ header: 'Metrik', key: 'label' }, { header: 'Nilai', key: 'value' }];
@@ -6304,7 +6353,7 @@ function renderImportBarangPreview() {
   tbl.innerHTML = importBarangRows.map((r, idx) => `
     <tr style="${r.status==='lewati'?'opacity:0.5;':''}">
       <td><input type="checkbox" ${r.status==='baru' ? (r.included!==false?'checked':'') : 'disabled'} onchange="toggleImportBarangRow(${idx}, this.checked)"></td>
-      <td class="mono">${esc(r.kode||'-')}</td>
+      <td class="mono">${r.kode ? esc(r.kode) : '<i style="color:var(--ink-dim);">(SKU otomatis)</i>'}</td>
       <td>${esc(r.nama)}</td>
       <td>${esc(r.kategori||'-')}</td>
       <td>${r.stokAwal}</td>
@@ -6322,6 +6371,8 @@ async function submitImportBarang() {
   if (_cekLagiDiproses('submitImportBarang')) return;
   try {
     const now = new Date().toISOString();
+    const tanpaKode = baru.filter(r => !r.kode);
+    if (tanpaKode.length) { const skus = await alokasiSku(tanpaKode.length); tanpaKode.forEach((r, i) => { r.kode = skus[i]; }); }
     for (let i = 0; i < baru.length; i += 400) {
       const chunk = baru.slice(i, i + 400);
       const batch = db.batch();
@@ -6546,7 +6597,7 @@ function buildWATextStok(rows) {
   let text = '*DAFTAR BARANG (STOK)*\n';
   text += `🗓 ${fmtDate(new Date().toISOString())}\n\n`;
   rows.forEach((it, i) => {
-    text += `${i+1}. ${it.nama}${it.kode&&it.kode!=='-'?` [${it.kode}]`:''} - ${it.jumlah} ${it.satuan||''}${it.rak&&it.rak!=='-'?` - Rak: ${it.rak}`:''}${it.keterangan?` - ${it.keterangan}`:''}\n`;
+    text += `${i+1}. ${it.nama}${_acuanTeks(it)}${it.kode&&it.kode!=='-'?` [${it.kode}]`:''} - ${it.jumlah} ${it.satuan||''}${it.rak&&it.rak!=='-'?` - Rak: ${it.rak}`:''}${it.keterangan?` - ${it.keterangan}`:''}\n`;
   });
   text += `\nTotal: ${rows.length} jenis barang`;
   return text;
@@ -6968,6 +7019,7 @@ function hapusFotoItem(idx) {
 function openItemModal() {
   document.getElementById('itemModalTitle').textContent = 'Tambah Barang';
   document.getElementById('itemId').value = '';
+  { const h = document.getElementById('itemKodeHint'); if (h) { h.style.display = ''; h.textContent = ''; } const b = document.getElementById('itemSkuFormatBtn'); if (b) b.style.display = (currentUserData && currentUserData.role === 'admin') ? '' : 'none'; refreshHintSku(); }
   ['itemKode','itemNama','itemKategori','itemSatuan','itemRak','itemKeterangan','itemSatuanBesar','itemIsiSatuanBesar'].forEach(id => document.getElementById(id).value = '');
   ['itemHDasar','itemHPPN','itemHBeli','itemPersenGabungan','itemHargaGabunganManual'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('itemGabunganManualFlag').value = 'false';
@@ -7000,6 +7052,7 @@ function editItem(id) {
   const i = itemsCache.find(x => x.id === id);
   if (!i) return;
   document.getElementById('itemModalTitle').textContent = 'Edit Barang';
+  { const h = document.getElementById('itemKodeHint'); if (h) h.style.display = 'none'; const b = document.getElementById('itemSkuFormatBtn'); if (b) b.style.display = 'none'; }
   document.getElementById('itemId').value = id;
   document.getElementById('itemKode').value = i.kode;
   document.getElementById('itemNama').value = i.nama;
@@ -7134,6 +7187,106 @@ function samakanHargaGudangUtama() {
   showToast('Harga & markup disamakan dengan Gudang Utama — klik "Simpan" untuk menerapkan');
 }
 
+/* =========================================================================
+   SKU OTOMATIS — kode barang dibuat berurutan: awalan + nomor (mis. BRG-00123)
+   Nomor diambil dari penghitung bersama di settings/skuCounter (atomik lewat transaksi Firestore),
+   jadi tidak pernah ada nomor ganda walau beberapa orang menambah barang bersamaan.
+   Dipakai kalau kolom Kode dikosongkan saat Tambah Barang, dan untuk baris tanpa kode di Import Excel.
+   ========================================================================= */
+const SKU_DEFAULT = { prefix: 'BRG-', digits: 5 };
+let _skuKonfig = null; // cache settings/skuCounter (hanya untuk petunjuk di layar)
+
+function _skuPad(prefix, digits, n) { return prefix + String(n).padStart(digits, '0'); }
+// Nomor tertinggi dari kode berbentuk <awalan><angka> di cabang aktif (huruf besar/kecil dianggap sama)
+function _skuMaxLokal(prefix) {
+  const re = new RegExp('^' + String(prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$', 'i');
+  let max = 0;
+  itemsCache.forEach(x => { const m = String(x.kode || '').trim().match(re); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+  return max;
+}
+function _skuSudahDipakai(kode) {
+  const k = String(kode).toLowerCase();
+  return itemsCache.some(x => String(x.kode || '').trim().toLowerCase() === k);
+}
+// Ambil n SKU baru sekaligus (atomik). Kalau penghitung tidak bisa diakses, pakai kode tertinggi di cabang ini.
+async function alokasiSku(n) {
+  n = n || 1;
+  const ref = db.collection('settings').doc('skuCounter');
+  try {
+    return await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const d = snap.exists ? snap.data() : {};
+      const prefix = d.prefix != null ? String(d.prefix) : SKU_DEFAULT.prefix;
+      const digits = Number(d.digits) > 0 ? Number(d.digits) : SKU_DEFAULT.digits;
+      let next = Math.max(Number(d.next) || 1, _skuMaxLokal(prefix) + 1);
+      const hasil = [];
+      while (hasil.length < n) {
+        const kode = _skuPad(prefix, digits, next);
+        next++;
+        if (_skuSudahDipakai(kode)) continue; // lewati kode yang kebetulan sudah dipakai
+        hasil.push(kode);
+      }
+      tx.set(ref, { prefix, digits, next, updatedAt: new Date().toISOString() }, { merge: true });
+      return hasil;
+    });
+  } catch (e) {
+    console.warn('[SKU] penghitung tidak bisa diakses, pakai kode tertinggi di cabang ini:', e);
+    const prefix = (_skuKonfig && _skuKonfig.prefix != null) ? String(_skuKonfig.prefix) : SKU_DEFAULT.prefix;
+    const digits = (_skuKonfig && Number(_skuKonfig.digits) > 0) ? Number(_skuKonfig.digits) : SKU_DEFAULT.digits;
+    let next = _skuMaxLokal(prefix) + 1;
+    const hasil = [];
+    while (hasil.length < n) { const kode = _skuPad(prefix, digits, next++); if (!_skuSudahDipakai(kode)) hasil.push(kode); }
+    showToast('Penghitung SKU tidak bisa diakses, SKU dibuat dari kode tertinggi di cabang ini (pastikan Rules terbaru sudah dipasang).', true);
+    return hasil;
+  }
+}
+// Petunjuk "SKU berikutnya" di form Tambah Barang
+async function refreshHintSku() {
+  const el = document.getElementById('itemKodeHint');
+  if (!el) return;
+  try { const snap = await db.collection('settings').doc('skuCounter').get(); _skuKonfig = snap.exists ? snap.data() : {}; }
+  catch (_) { _skuKonfig = _skuKonfig || {}; }
+  const prefix = _skuKonfig.prefix != null ? String(_skuKonfig.prefix) : SKU_DEFAULT.prefix;
+  const digits = Number(_skuKonfig.digits) > 0 ? Number(_skuKonfig.digits) : SKU_DEFAULT.digits;
+  const next = Math.max(Number(_skuKonfig.next) || 1, _skuMaxLokal(prefix) + 1);
+  el.innerHTML = `Kosongkan kolom Kode untuk <b>SKU otomatis</b>. SKU berikutnya: <span class="mono"><b>${esc(_skuPad(prefix, digits, next))}</b></span>`;
+}
+// Pengaturan format (admin)
+async function bukaFormatSku() {
+  if (!(currentUserData && currentUserData.role === 'admin')) { showToast('Hanya admin yang bisa mengubah format SKU', true); return; }
+  await refreshHintSku();
+  const k = _skuKonfig || {};
+  const prefix = k.prefix != null ? String(k.prefix) : SKU_DEFAULT.prefix;
+  document.getElementById('skuPrefix').value = prefix;
+  document.getElementById('skuDigits').value = Number(k.digits) > 0 ? Number(k.digits) : SKU_DEFAULT.digits;
+  document.getElementById('skuNext').value = Math.max(Number(k.next) || 1, _skuMaxLokal(prefix) + 1);
+  previewFormatSku();
+  document.getElementById('skuFormatModalBg').classList.add('show');
+}
+function tutupFormatSku() { document.getElementById('skuFormatModalBg').classList.remove('show'); }
+function previewFormatSku() {
+  const prefix = document.getElementById('skuPrefix').value;
+  const digits = Math.min(8, Math.max(3, Number(document.getElementById('skuDigits').value) || SKU_DEFAULT.digits));
+  const next = Math.max(1, Math.floor(Number(document.getElementById('skuNext').value) || 1));
+  document.getElementById('skuPreview').textContent = 'Contoh SKU: ' + _skuPad(prefix, digits, next) + ', ' + _skuPad(prefix, digits, next + 1) + ', ...';
+}
+async function simpanFormatSku() {
+  const prefix = document.getElementById('skuPrefix').value.trim();
+  const digits = Number(document.getElementById('skuDigits').value);
+  const next = Math.floor(Number(document.getElementById('skuNext').value));
+  if (!/^[A-Za-z0-9\-_\/.]{0,12}$/.test(prefix)) { showToast('Awalan hanya boleh huruf, angka, - _ / . (maksimal 12 karakter)', true); return; }
+  if (!(digits >= 3 && digits <= 8)) { showToast('Jumlah digit harus antara 3 dan 8', true); return; }
+  if (!(next >= 1)) { showToast('Nomor berikutnya minimal 1', true); return; }
+  try {
+    await db.collection('settings').doc('skuCounter').set({ prefix, digits, next, updatedAt: new Date().toISOString() }, { merge: true });
+    _skuKonfig = { prefix, digits, next };
+    logActivity('barang', 'Ubah Format SKU', `Awalan "${prefix}", ${digits} digit, mulai nomor ${next}`, { info: { Awalan: prefix, 'Jumlah digit': digits, 'Nomor berikutnya': next, 'Diubah oleh': currentUserData.name } });
+    showToast('Format SKU disimpan');
+    tutupFormatSku();
+    refreshHintSku();
+  } catch (e) { showToast('Gagal menyimpan format SKU: ' + pesanErrorRamah(e), true); }
+}
+
 async function saveItem() {
   const id = document.getElementById('itemId').value;
   const _key = `saveItem_${id || 'new'}`;
@@ -7170,7 +7323,13 @@ async function saveItem() {
     fotoBase64: itemFotoWorkingList[0] || null,
     fotoList: itemFotoWorkingList.length ? itemFotoWorkingList : null,
   };
-  if (!data.kode || !data.nama) { showToast('Kode & nama wajib diisi', true); return; }
+  let skuOtomatis = false;
+  if (!id && !data.kode && data.nama) { // kode dikosongkan di Tambah Barang -> SKU otomatis
+    const [kodeBaru] = await alokasiSku(1);
+    data.kode = kodeBaru; skuOtomatis = true;
+    document.getElementById('itemKode').value = kodeBaru;
+  }
+  if (!data.kode || !data.nama) { showToast('Kode & nama wajib diisi (kosongkan Kode untuk SKU otomatis)', true); return; }
   if ((data.satuanBesar && !data.isiSatuanBesar) || (!data.satuanBesar && data.isiSatuanBesar)) {
     showToast('Nama Satuan Besar dan Isi per Satuan Besar harus diisi berdua, atau dikosongin berdua', true); return;
   }
@@ -7276,7 +7435,7 @@ async function saveItem() {
       pendingKlRowIdx = null;
       pendingMasukRowIdx = null;
     }
-    showToast(linked ? 'Barang baru dibuat & langsung dipilih di baris' : 'Barang tersimpan');
+    showToast((linked ? 'Barang baru dibuat & langsung dipilih di baris' : 'Barang tersimpan') + (skuOtomatis ? ` — SKU: ${data.kode}` : ''));
     closeItemModal();
   } catch(e) { showToast('Gagal simpan: ' + pesanErrorRamah(e), true); }
   } finally { _selesaiDiproses(_key); }
@@ -7894,7 +8053,8 @@ function buildHistoriNotaBlock() {
       </div>
       <div class="nota-info">
         <table class="nota-info-table">
-          <tr><td>Barang</td><td colspan="3">: ${item ? `${item.kode} — ${item.nama}` : '-'}</td></tr>
+          <tr><td>Barang</td><td colspan="3">: ${item ? `${esc(item.kode)} — ${esc(item.nama)}` : '-'}</td></tr>
+          ${item && _acuanTeks(item) ? `<tr><td>Acuan</td><td colspan="3">: ${esc((item.acuanList && item.acuanList.length ? item.acuanList.join(' / ') : item.acuan) || '')}</td></tr>` : ''}
           <tr><td>Dicetak Oleh</td><td>: ${esc(currentUserData?.name || '-')}</td><td>Tanggal Cetak</td><td>: ${tglCetak}</td></tr>
         </table>
       </div>
@@ -9384,7 +9544,7 @@ function renderPesananPemesan() {
       <td>${fmtDate(r.tanggal)}</td>
       <td>${r.user||'-'}</td>
       <td><span class="pill ${esc(r.tipe==='KI'?'role-admin':(r.tipe==='Gabungan'?'ok':'role-staff'))}">${esc(r.tipePemesanUser||r.tipe)}</span></td>
-      <td>${(r.items||[]).map(it=>`<div><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span></div>`).join('')||'-'}</td>
+      <td>${(r.items||[]).map(it=>`<div><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span>${_acuanBawahNamaHtml(it)}</div>`).join('')||'-'}</td>
       <td>${esc(r.keterangan||'-')}</td>
       <td>
         <button class="btn ghost" style="padding:3px 8px;font-size:11px;" onclick="viewKeluarDetail('${r.id}')">👁</button>
@@ -9421,7 +9581,7 @@ function renderPesananPemesan() {
       <td>${fmtDate(r.tanggal)}</td>
       <td>${r.user||'-'}</td>
       <td><span class="pill ${esc(r.tipe==='KI'?'role-admin':(r.tipe==='Gabungan'?'ok':'role-staff'))}">${esc(r.tipePemesanUser||r.tipe)}</span></td>
-      <td>${(r.items||[]).map(it=>`<div><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span></div>`).join('')||'-'}</td>
+      <td>${(r.items||[]).map(it=>`<div><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span>${_acuanBawahNamaHtml(it)}</div>`).join('')||'-'}</td>
       <td>${r.status==='ditolak' ? `<span class="pill low" style="background:#C4453A;color:#fff;">Ditolak</span><div style="font-size:10px;color:var(--ink-dim);margin-top:2px;">${esc(r.alasanTolak||'-')}</div>` : `<span class="pill ${r.status==='selesai'?'ok':'low'}">${r.status==='selesai'?'Selesai':'Pending'}</span>`}</td>
       <td>
         <button class="btn ghost" style="padding:3px 8px;font-size:11px;" onclick="viewKeluarDetail('${r.id}')">👁</button>
@@ -10483,7 +10643,7 @@ function buildWATextMasuk(groups) {
     const total = g.items.reduce((s, it) => s + ((it.hargaDasar||0) + (it.hargaPPN||0)) * it.qty, 0);
     text += `\nSupplier: *${g.supplier || '-'}* | Keterangan: ${g.keterangan || '-'}\n`;
     g.items.forEach((it, i) => {
-      text += `   ${i+1}. ${it.qty} ${it.satuan||''} ${it.nama}${it.kode?` [${it.kode}]`:''} - ${rupiah((it.hargaDasar||0)+(it.hargaPPN||0))}${it.kondisi && it.kondisi!=='Baik' ? ` ⚠️*${it.kondisi}*` : ''}\n`;
+      text += `   ${i+1}. ${it.qty} ${it.satuan||''} ${it.nama}${_acuanTeks(it)}${it.kode?` [${it.kode}]`:''} - ${rupiah((it.hargaDasar||0)+(it.hargaPPN||0))}${it.kondisi && it.kondisi!=='Baik' ? ` ⚠️*${it.kondisi}*` : ''}\n`;
     });
     text += `   Total: ${rupiah(total)}\n`;
   });
@@ -11702,7 +11862,7 @@ function renderKlRows() {
                 id="klItemInput_${idx}" 
                 placeholder="Ketik atau pilih barang..." 
                 autocomplete="off"
-                value="${(item ? item.nama : (r.namaTampil||'')).replace(/"/g,'&quot;')}"
+                value="${esc(item ? item.nama : (r.namaTampil||''))}"
                 style="width:100%;"
                 data-row-idx="${idx}"
               >
@@ -11727,6 +11887,7 @@ function renderKlRows() {
             </div>
             <button type="button" class="btn ghost" style="padding:0 10px;font-size:11px;white-space:nowrap;" title="Barang belum ada di master? Tambahkan cepat di sini" onclick="openItemModalForKlRow(${idx})">+ Baru</button>
           </div>
+          ${item ? _acuanBawahNamaHtml(item, { semua: true }) : ''}
         </div>
         <div class="field"><label>Kode Barang</label><input type="text" value="${esc(item?.kode||'-')}" readonly class="mono"></div>
         <div class="field"><label>Jumlah</label><input type="number" min="0.01" step="any" value="${r.qty}" oninput="updateKlRowQty(${idx},this.value,'klSubtotal_${idx}')" onkeydown="handleQtyEnterKl(event, ${idx})"></div>
@@ -12038,7 +12199,7 @@ function renderKeluarHist(sourceOverride) {
       <td><span class="pill ${esc(r.tipe==='KI'?'role-admin':(r.tipe==='Gabungan'?'ok':'role-staff'))}">${esc(r.tipe)}</span>${r.dariPemesan ? ' <span class="pill low" style="background:#3B6EA5;color:#fff;">🙋 Pemesan</span>' : ''}</td>
       <td class="mono">${esc(r.kodeUnit||'-')}${(r.noPlat||r.namaSopir) ? `<div style="font-size:10px;color:var(--ink-dim);font-family:inherit;">🚚 ${esc(r.noPlat||'-')} / ${esc(r.namaSopir||'-')}</div>` : ''}</td>
       <td>${esc(r.mekanik||'-')}</td>
-      <td>${(r.items||[]).map((it, ii)=>`<div${_klMarkItem(r, ii)}><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span></div>`).join('')||'-'}</td>
+      <td>${(r.items||[]).map((it, ii)=>`<div${_klMarkItem(r, ii)}><span class="mono" style="font-weight:600;color:var(--accent);">${esc(it.kode||'-')}</span> ${esc(it.nama)} <span style="color:var(--ink-dim);">(${it.qty} ${esc(it.satuan||'')})</span>${_acuanBawahNamaHtml(it)}</div>`).join('')||'-'}</td>
       <td>${(r.items||[]).length ? (r.items||[]).map(it=>`<div><span class="pill ${bekasPillClass(it.statusBekas)}" style="font-size:10px;">${it.statusBekas||'Tidak Ada'}</span></div>`).join('') : '-'}</td>
       <td>${r.totalItem}</td>
       <td>${rupiah(r.totalHarga)}</td>
@@ -12399,7 +12560,7 @@ function buildWATextKeluar(rows) {
     text += `Kode Unit: *${r.kodeUnit || '-'}* | Nama Pengambil: *${r.mekanik || '-'}* | Keterangan: ${r.keterangan || '-'}\n`;
     if (r.noPlat || r.namaSopir) text += `Plat: ${r.noPlat || '-'} | Sopir: ${r.namaSopir || '-'}\n`;
     (r.items || []).forEach((it, i) => {
-      text += `   ${i+1}. ${it.qty} ${it.satuan||''} ${it.nama}${it.kode?` [${it.kode}]`:''} - ${rupiah(it.harga)} - Bekas: ${it.statusBekas||'Tidak Ada'}${it.catatan?` (${it.catatan})`:''}\n`;
+      text += `   ${i+1}. ${it.qty} ${it.satuan||''} ${it.nama}${_acuanTeks(it)}${it.kode?` [${it.kode}]`:''} - ${rupiah(it.harga)} - Bekas: ${it.statusBekas||'Tidak Ada'}${it.catatan?` (${it.catatan})`:''}\n`;
     });
     text += `   Total: ${rupiah(r.totalHarga)}\n`;
   });
@@ -13466,7 +13627,7 @@ function buildWATextBekas(rows) {
   text += `🗓 Dicetak: ${fmtDate(new Date().toISOString())}\n\n`;
   rows.forEach((r, i) => {
     const svAsal = servisCache.find(sv => sv.keluarTransaksiId === r.refKeluarId);
-    text += `${i+1}. [${fmtDate(r.tanggal)}] ${r.nama}${r.kode?` [${r.kode}]`:''} - ${r.qty} - Unit: ${r.kodeUnit||'-'} - Mekanik: ${r.mekanik||'-'}\n`;
+    text += `${i+1}. [${fmtDate(r.tanggal)}] ${r.nama}${_acuanTeks(r)}${r.kode?` [${r.kode}]`:''} - ${r.qty} - Unit: ${r.kodeUnit||'-'} - Mekanik: ${r.mekanik||'-'}\n`;
     text += `   Kondisi: ${r.kondisi||'-'} | Status: ${r.statusGudang||'-'}${svAsal?` | 🔧 Dari Servis ${svAsal.jenisServis||''}`:''}${r.keterangan?` | ${r.keterangan}`:''}\n`;
   });
   text += `\nTotal: ${rows.length} item barang bekas`;
@@ -14042,7 +14203,7 @@ function pecahKeluarJadiBaris(klList, cabangNamaVal) {
         // sama batchInfo yang ADA tapi isinya kosongan (harga 0 semua) — sekarang dicek juga
         // ANGKANYA beneran lebih dari 0, biar transaksi lama begini tetap kedeteksi & dikecualiin.
         modalDiketahui: !!it.batchInfo && modalSatuan > 0,
-        kode: it.kode, nama: it.nama, qty: it.qty, nilai: it.subtotal || 0,
+        kode: it.kode, nama: it.nama, itemId: it.itemId, qty: it.qty, nilai: it.subtotal || 0,
         ket: k.keterangan, user: k.user
       });
     });
@@ -14616,7 +14777,7 @@ function renderLaporan() {
   if (lapModeGabungan && lapGabunganCache) {
     all = [];
     lapGabunganCache.forEach(c => {
-      c.tx.forEach(t => all.push({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: c.cabangNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user }));
+      c.tx.forEach(t => all.push({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: c.cabangNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, itemId: t.itemId, acuan: t.acuan, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user }));
       c.mut.forEach(m => all.push({ srcId: `mut_${m.id}`, tanggal: m.tanggal, cabang: c.cabangNama, tipe: 'mutasi', tipePemakaian: null, modal: 0, kode: m.kode, nama: m.nama, qty: m.qty, nilai: 0, ket: `${m.dariRak} → ${m.keRak}`, user: m.user }));
       all.push(...pecahKeluarJadiBaris(c.kl || [], c.cabangNama));
       all.push(...buatBarisRetKor(c.retM, c.retK, c.kor, c.cabangNama));
@@ -14624,7 +14785,7 @@ function renderLaporan() {
   } else if (lapSatuCabangCache) {
     const cabangAktifNama = cabangNama(currentCabangId);
     all = [
-      ...lapSatuCabangCache.tx.map(t => ({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: cabangAktifNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user })),
+      ...lapSatuCabangCache.tx.map(t => ({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: cabangAktifNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, itemId: t.itemId, acuan: t.acuan, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user })),
       ...lapSatuCabangCache.mut.map(m => ({ srcId: `mut_${m.id}`, tanggal: m.tanggal, cabang: cabangAktifNama, tipe: 'mutasi', tipePemakaian: null, modal: 0, kode: m.kode, nama: m.nama, qty: m.qty, nilai: 0, ket: `${m.dariRak} → ${m.keRak}`, user: m.user })),
       ...pecahKeluarJadiBaris(lapSatuCabangCache.kl || [], cabangAktifNama),
       ...buatBarisRetKor(lapSatuCabangCache.retM, lapSatuCabangCache.retK, lapSatuCabangCache.kor, cabangAktifNama)
@@ -14632,7 +14793,7 @@ function renderLaporan() {
   } else {
     const cabangAktifNama = cabangNama(currentCabangId);
     all = [
-      ...txCache.map(t => ({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: cabangAktifNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user })),
+      ...txCache.map(t => ({ srcId: `tx_${t.id}`, tanggal: t.tanggal, cabang: cabangAktifNama, tipe: t.type, tipePemakaian: t.tipe||null, modal: t.modal||0, kode: t.kode, nama: t.nama, itemId: t.itemId, acuan: t.acuan, qty: t.qty, nilai: t.nilai||0, ket: t.keterangan, user: t.user })),
       ...mutasiCache.map(m => ({ srcId: `mut_${m.id}`, tanggal: m.tanggal, cabang: cabangAktifNama, tipe: 'mutasi', tipePemakaian: null, modal: 0, kode: m.kode, nama: m.nama, qty: m.qty, nilai: 0, ket: `${m.dariRak} → ${m.keRak}`, user: m.user })),
       ...pecahKeluarJadiBaris(keluarCache || [], cabangAktifNama),
       ...buatBarisRetKor(returMasukCache, returKeluarCache, koreksiStokCache, cabangAktifNama)
@@ -15322,7 +15483,7 @@ function shareWALaporan() {
   if (!rows.length) { showToast('Pilih minimal 1 baris', true); return; }
   let text = '*Laporan Gudang*\n\n';
   rows.forEach(r => {
-    text += `🗓 ${fmtDate(r.tanggal)}${lapModeGabungan?` | 🏢 ${r.cabang}`:''} | ${r.tipe.toUpperCase()}\n${r.nama} — ${r.qty}${r.nilai?` (${rupiah(r.nilai)})`:''}\n`;
+    text += `🗓 ${fmtDate(r.tanggal)}${lapModeGabungan?` | 🏢 ${r.cabang}`:''} | ${r.tipe.toUpperCase()}\n${r.nama}${_acuanTeks(r)} — ${r.qty}${r.nilai?` (${rupiah(r.nilai)})`:''}\n`;
     if (r.ket) text += `Ket: ${r.ket}\n`;
     text += '\n';
   });
@@ -15338,7 +15499,7 @@ function cetakLaporan() {
     { header: 'Cabang', key: 'cabang' },
     { header: 'Tipe', key: 'tipe' },
     { header: 'Kode', key: 'kode' },
-    { header: 'Nama', key: 'nama' },
+    { header: 'Nama', render: r => namaBarangDenganAcuan(r) },
     { header: 'Qty', key: 'qty' },
     { header: 'Nilai', render: r => r.nilai ? rupiah(r.nilai) : '-' },
     { header: 'Keterangan', key: 'ket' },
@@ -15355,7 +15516,7 @@ function kirimGambarLaporanTerpilih() {
     { header: 'Cabang', key: 'cabang' },
     { header: 'Tipe', key: 'tipe' },
     { header: 'Kode', key: 'kode' },
-    { header: 'Nama', key: 'nama' },
+    { header: 'Nama', render: r => namaBarangDenganAcuan(r) },
     { header: 'Qty', key: 'qty' },
     { header: 'Nilai', render: r => r.nilai ? rupiah(r.nilai) : '-' },
     { header: 'Keterangan', key: 'ket' },
@@ -15872,6 +16033,7 @@ async function cekBackupReminder() {
 }
 
 async function renderBackupSummary() {
+  try { renderBersihDaftar(); } catch (e) { console.warn('renderBersihDaftar', e); }
   const wrap = document.getElementById('backupSummary');
   if (!wrap) return;
   wrap.innerHTML = '<div class="empty">Menghitung jumlah data...</div>';
@@ -16050,6 +16212,7 @@ async function backupAllData() {
     statusEl.textContent = `✅ Backup selesai: ${totalDocs} dokumen dari ${BACKUP_COLLECTIONS.length} koleksi. File terdownload.`;
     logActivity('backup', 'Backup Data', `${totalDocs} dokumen dari ${BACKUP_COLLECTIONS.length} koleksi`);
     showToast('Backup berhasil didownload');
+    _bersihBackupAt = Date.now(); // tanda: backup JSON baru saja berhasil dibuat (syarat fitur Bersihkan Data)
     // Dicatat di Firestore (bukan cuma localStorage) biar pengingatnya konsisten dicek dari
     // device/sesi manapun, gak cuma dari HP yang dipakai buat backup barusan. Sengaja gak
     // dimasukin ke BACKUP_COLLECTIONS — kalau restore data lama, kita GAK MAU tanggal backup
@@ -16062,6 +16225,134 @@ async function backupAllData() {
     showToast('Gagal backup: ' + pesanErrorRamah(e), true);
   }
   } finally { _selesaiDiproses('backupAllData'); }
+}
+
+/* =========================================================================
+   BERSIHKAN DATA (khusus Super Admin) — menghapus dokumen di Firebase SECARA PERMANEN
+   Pengaman: backup JSON wajib baru dibuat (maks 30 menit lalu), centang pernyataan, ketik "HAPUS DATA",
+   dan konfirmasi akhir yang menampilkan jumlah dokumen per koleksi.
+   TIDAK pernah menyentuh: akun login (Authentication), profil user, dan Kelola Cabang.
+   ========================================================================= */
+let _bersihBackupAt = null;
+let _bersihSedangJalan = false;
+const BERSIH_GRUP = [
+  { judul: 'Transaksi & dokumen', cek: true, kol: ['transactions', 'keluarTransaksi', 'mutations', 'barangBekas', 'returMasuk', 'returKeluar', 'koreksiStok', 'stokOpname', 'stokOpnameDetail', 'orderBarang', 'orderCabang', 'bukuServis', 'closingBulanan', 'masukLampiran', 'keluarLampiran'] },
+  { judul: 'Master data', cek: true, kol: ['items', 'units', 'unitsAlatBerat'] },
+  { judul: 'Log aktivitas', cek: false, kol: ['activityLog'] }
+];
+function renderBersihDaftar() {
+  const wrap = document.getElementById('bersihDaftar');
+  if (!wrap || wrap.dataset.ok) return; // gambar sekali supaya centang pilihan tidak hilang
+  wrap.dataset.ok = '1';
+  wrap.innerHTML = BERSIH_GRUP.map((g, gi) => `
+    <div style="margin-bottom:12px;">
+      <div style="font-weight:600;margin-bottom:6px;">${esc(g.judul)}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 14px;">
+        ${g.kol.map(c => `<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" class="bersih-cb" value="${esc(c)}" ${g.cek ? 'checked' : ''}>
+          <span>${esc(BACKUP_COLLECTION_LABEL[c] || c)}</span>
+          <span id="bersihCnt_${esc(c)}" style="color:var(--ink-dim);font-size:11px;"></span>
+        </label>`).join('')}
+      </div>
+    </div>`).join('');
+}
+function _bersihTerpilih() { return [...document.querySelectorAll('.bersih-cb:checked')].map(x => x.value); }
+async function _bersihHitung(col) {
+  try { const r = await db.collection(col).count().get(); return r.data().count; }
+  catch (e) { const snap = await db.collection(col).get(); return snap.size; }
+}
+async function hitungBersihData() {
+  if (!isSuperAdmin(currentUserData)) { showToast('Hanya Super Admin', true); return; }
+  const status = document.getElementById('bersihStatus');
+  status.style.color = 'var(--ink-dim)';
+  status.textContent = 'Menghitung jumlah data...';
+  let total = 0;
+  try {
+    for (const g of BERSIH_GRUP) for (const c of g.kol) {
+      const n = await _bersihHitung(c);
+      total += n;
+      const el = document.getElementById('bersihCnt_' + c);
+      if (el) el.textContent = `(${n})`;
+    }
+    status.textContent = `Total ${total} dokumen di semua koleksi di atas. Centang yang ingin dihapus.`;
+  } catch (e) { status.textContent = '❌ Gagal menghitung: ' + pesanErrorRamah(e); }
+}
+async function unduhBackupSebelumBersih() {
+  _bersihBackupAt = null;
+  await backupAllData(); // mengisi _bersihBackupAt kalau berhasil
+  const status = document.getElementById('bersihStatus');
+  if (_bersihBackupAt) { status.style.color = '#2E7D5B'; status.textContent = '✅ Backup berhasil dibuat. Simpan filenya di tempat aman, lalu lanjutkan.'; }
+  else { status.style.color = 'var(--danger)'; status.textContent = '❌ Backup belum berhasil. Penghapusan tidak bisa dilanjutkan sebelum backup selesai.'; }
+}
+async function _hapusSatuKoleksi(col, onProgress) {
+  let terhapus = 0;
+  for (let putaran = 0; putaran < 5000; putaran++) { // pengaman: maks 2 juta dokumen per koleksi
+    const snap = await db.collection(col).limit(400).get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    snap.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+    terhapus += snap.size;
+    if (onProgress) onProgress(terhapus);
+  }
+  return terhapus;
+}
+async function jalankanBersihkanData() {
+  if (!isSuperAdmin(currentUserData)) { showToast('Hanya Super Admin yang bisa membersihkan data', true); return; }
+  if (_bersihSedangJalan || _cekLagiDiproses('bersihData')) return;
+  const status = document.getElementById('bersihStatus');
+  const err = (m) => { status.style.color = 'var(--danger)'; status.textContent = '⚠️ ' + m; showToast(m, true); };
+  try {
+    const pilih = _bersihTerpilih();
+    if (!pilih.length) return err('Pilih dulu koleksi yang mau dihapus.');
+    if (!_bersihBackupAt || Date.now() - _bersihBackupAt > 30 * 60 * 1000) return err('Unduh backup dulu lewat tombol "1. Unduh Backup Dulu" (berlaku 30 menit).');
+    if (!document.getElementById('bersihYakinBackup').checked) return err('Centang pernyataan bahwa file backup sudah Anda simpan.');
+    if ((document.getElementById('bersihKonfirmasi').value || '').trim() !== 'HAPUS DATA') return err('Ketik persis HAPUS DATA pada kolom konfirmasi.');
+
+    status.style.color = 'var(--ink-dim)'; status.textContent = 'Menghitung data yang akan dihapus...';
+    const jumlah = {}; let total = 0;
+    for (const c of pilih) { jumlah[c] = await _bersihHitung(c); total += jumlah[c]; }
+    if (!total) { status.textContent = 'Koleksi yang dipilih sudah kosong. Tidak ada yang dihapus.'; return; }
+
+    const trxInti = ['transactions', 'keluarTransaksi'].some(c => pilih.includes(c));
+    let peringatan = '';
+    if (trxInti && !pilih.includes('items')) peringatan = '\n\n⚠️ Master Barang TIDAK ikut dihapus, jadi saldo stok di Master Barang tidak direset dan bisa tidak cocok dengan transaksi.';
+    else if (!trxInti && pilih.includes('items')) peringatan = '\n\n⚠️ Master Barang dihapus tapi transaksi tidak: transaksi lama akan menunjuk barang yang sudah tidak ada.';
+    const daftar = pilih.map(c => `• ${BACKUP_COLLECTION_LABEL[c] || c}: ${jumlah[c]}`).join('\n');
+    const ok = await customConfirm(`HAPUS PERMANEN ${total} dokumen?\n\n${daftar}${peringatan}\n\nAkun login dan Kelola Cabang tidak ikut terhapus. Tindakan ini TIDAK BISA dibatalkan. Satu-satunya jalan kembali adalah file backup yang baru Anda unduh.`);
+    if (!ok) { status.textContent = 'Dibatalkan. Tidak ada data yang dihapus.'; return; }
+
+    _bersihSedangJalan = true;
+    const hasil = {};
+    let gagal = null;
+    for (const c of pilih) {
+      try {
+        const nm = BACKUP_COLLECTION_LABEL[c] || c;
+        hasil[c] = await _hapusSatuKoleksi(c, n => { status.textContent = `🗑 Menghapus ${nm}: ${n} dari ${jumlah[c]}...`; });
+      } catch (e) { gagal = { c, e }; break; }
+    }
+    const info = {};
+    Object.keys(hasil).forEach(c => { info[BACKUP_COLLECTION_LABEL[c] || c] = hasil[c]; });
+    const jml = Object.values(hasil).reduce((a, b) => a + b, 0);
+    // bersihkan cache lokal supaya laporan tidak memakai data yang sudah terhapus
+    _puServer = null; _pmServer = null; rhTxLama = []; rhTanggalTertua = null; rhHabisDimuat = false; rhKursor = null; _riwayatHargaCache = null; importExcelKeluarGrup = [];
+    logActivity('backup', 'Bersihkan Data', `${jml} dokumen dihapus dari ${Object.keys(hasil).length} koleksi${gagal ? ' (berhenti di ' + (BACKUP_COLLECTION_LABEL[gagal.c] || gagal.c) + ')' : ''}`, { info });
+    _bersihBackupAt = null;
+    document.getElementById('bersihYakinBackup').checked = false;
+    document.getElementById('bersihKonfirmasi').value = '';
+    renderBackupSummary();
+    if (gagal) {
+      status.style.color = 'var(--danger)';
+      status.textContent = `❌ Berhenti di "${BACKUP_COLLECTION_LABEL[gagal.c] || gagal.c}": ${pesanErrorRamah(gagal.e)}. ${jml} dokumen sudah terhapus. Jalankan lagi untuk melanjutkan.`;
+      showToast('Pembersihan berhenti sebagian: ' + pesanErrorRamah(gagal.e), true);
+    } else {
+      status.style.color = '#2E7D5B';
+      status.textContent = `✅ Selesai. ${jml} dokumen dihapus dari ${pilih.length} koleksi.`;
+      showToast(`Data dibersihkan: ${jml} dokumen dihapus`);
+    }
+  } catch (e) {
+    err('Gagal membersihkan data: ' + pesanErrorRamah(e));
+  } finally { _bersihSedangJalan = false; _selesaiDiproses('bersihData'); }
 }
 
 async function restoreAllData() {
@@ -16419,8 +16710,9 @@ function renderKlItemDropdown(rowIdx, query) {
     >
       <div style="flex:1;">
         <div style="font-weight:600;font-size:13px;">${esc(item.nama)}${item.aktif === false ? ' <span class="pill low" style="font-size:9px;">NONAKTIF</span>' : ''}</div>
+        ${(item.acuan && String(item.acuan).trim().toLowerCase() !== String(item.nama||'').trim().toLowerCase()) ? `<div style="font-size:11px;color:var(--ink-dim);">Acuan: <b>${esc(item.acuan)}</b></div>` : ''}
         <div style="font-size:11px;color:var(--ink-dim);">
-          Kode: <span class="mono">${esc(item.kode||'-')}</span> | Acuan: ${esc(item.acuan||'-')} | Stok: ${item.saldo??0}${blokirPemesan ? ' <span class="pill low">❌ Habis, gak bisa dipesan</span>' : ''}
+          Kode: <span class="mono">${esc(item.kode||'-')}</span> | Stok: ${item.saldo??0}${blokirPemesan ? ' <span class="pill low">❌ Habis, gak bisa dipesan</span>' : ''}
         </div>
       </div>
       <div style="text-align:right;margin-left:12px;min-width:100px;">
@@ -18333,7 +18625,7 @@ function cetakLaporanOpnameReport() {
   const rows = opnameDetailCache.filter(d => d.selisih !== 0);
   cetakLaporanGenerik(opnameJudulLaporan(), rows, [
     { header: 'Kode', key: 'kode' },
-    { header: 'Nama', key: 'nama' },
+    { header: 'Nama', render: r => namaBarangDenganAcuan(r) },
     { header: 'Stok Sistem', key: 'stokSistem' },
     { header: 'Stok Actual', key: 'stokActual' },
     { header: 'Selisih', render: d => (d.selisih>0?'+':'')+d.selisih },
@@ -18345,7 +18637,7 @@ function kirimGambarOpnameReport() {
   const rows = opnameDetailCache.filter(d => d.selisih !== 0);
   kirimLaporanGenerikGambar(opnameJudulLaporan(), rows, [
     { header: 'Kode', key: 'kode' },
-    { header: 'Nama', key: 'nama' },
+    { header: 'Nama', render: r => namaBarangDenganAcuan(r) },
     { header: 'Stok Sistem', key: 'stokSistem' },
     { header: 'Stok Actual', key: 'stokActual' },
     { header: 'Selisih', render: d => (d.selisih>0?'+':'')+d.selisih },
@@ -19419,7 +19711,7 @@ function ratakanDetailBiayaUnit(grup) {
   const out = [];
   grup.transaksi.slice().sort((a,b) => (a.tanggal||'').localeCompare(b.tanggal||'')).forEach(trx => {
     (trx.items||[]).forEach(it => out.push({
-      tanggal: trx.tanggal, kode: it.kode||'-', nama: it.nama, qty: it.qty,
+      tanggal: trx.tanggal, kode: it.kode||'-', nama: it.nama, itemId: it.itemId, qty: it.qty,
       satuan: it.satuan||'', subtotal: it.subtotal||0, keterangan: trx.keterangan||'-'
     }));
   });
@@ -19428,7 +19720,7 @@ function ratakanDetailBiayaUnit(grup) {
 const DETAIL_BIAYA_UNIT_KOLOM = [
   { header: 'Tanggal', render: r => fmtDate(r.tanggal) },
   { header: 'Kode', key: 'kode' },
-  { header: 'Barang', key: 'nama' },
+  { header: 'Barang', render: r => namaBarangDenganAcuan(r) },
   { header: 'Qty', render: r => `${r.qty} ${r.satuan}` },
   { header: 'Subtotal', render: r => rupiah(r.subtotal) },
   { header: 'Keterangan', key: 'keterangan' },
@@ -19448,7 +19740,7 @@ function shareWADetailBiayaUnit() {
   text += `🚜 Unit: ${grup.kodeUnit}${grup.namaUnit !== '-' ? ` (${grup.namaUnit})` : ''}\n`;
   text += `🏷 Tipe: ${grup.tipe}\n`;
   text += `🗓 Periode: ${BULAN_LABEL_SINGKAT[m]} ${y}\n\n`;
-  rows.forEach((r, i) => { text += `${i+1}. ${fmtDate(r.tanggal)} — ${r.nama} (${r.qty} ${r.satuan}) = ${rupiah(r.subtotal)}\n`; });
+  rows.forEach((r, i) => { text += `${i+1}. ${fmtDate(r.tanggal)} — ${r.nama}${_acuanTeks(r)} (${r.qty} ${r.satuan}) = ${rupiah(r.subtotal)}\n`; });
   text += `\n💰 *Total: ${rupiah(grup.totalBiaya)}* (${grup.jumlah} transaksi)`;
   window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
 }
