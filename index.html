@@ -1694,10 +1694,11 @@
         <h3>⚙️ Format SKU Otomatis</h3>
         <div style="margin:6px 0 12px;font-size:12px;color:var(--ink-dim);">SKU dibuat berurutan: awalan + nomor (contoh BRG-00001). Nomornya berlaku untuk semua cabang dan tidak pernah dipakai dua kali. Barang yang sudah ada tidak berubah.</div>
         <div class="field"><label>Awalan</label><input type="text" id="skuPrefix" maxlength="12" class="mono" oninput="previewFormatSku()"></div>
-        <div class="field"><label>Jumlah digit nomor (3–8)</label><input type="number" id="skuDigits" min="3" max="8" oninput="previewFormatSku()"></div>
+        <div class="field"><label>Jumlah digit nomor (1–8; 1 = tanpa angka nol di depan)</label><input type="number" id="skuDigits" min="1" max="8" oninput="previewFormatSku()"></div>
         <div class="field"><label>Nomor berikutnya</label><input type="number" id="skuNext" min="1" oninput="previewFormatSku()"></div>
         <div id="skuPreview" class="mono" style="margin:8px 0;font-weight:600;"></div>
         <div class="modal-actions">
+          <button class="btn ghost" onclick="deteksiPolaSkuDariKode()" title="Isi otomatis dari kode barang yang sudah ada">🔍 Deteksi dari Kode yang Ada</button>
           <button class="btn ghost" onclick="tutupFormatSku()">Batal</button>
           <button class="btn" onclick="simpanFormatSku()">Simpan</button>
         </div>
@@ -7208,6 +7209,26 @@ function _skuSudahDipakai(kode) {
   const k = String(kode).toLowerCase();
   return itemsCache.some(x => String(x.kode || '').trim().toLowerCase() === k);
 }
+// Deteksi pola kode yang sudah ada di cabang aktif: <awalan><angka> yang paling banyak dipakai.
+// Contoh: B001, B002, B010 -> awalan "B", 3 digit, berikutnya 11. Hasil null kalau tidak ada pola yang dominan.
+function _skuDeteksiPola() {
+  const grup = {}; let total = 0;
+  itemsCache.forEach(x => {
+    const k = String(x.kode || '').trim();
+    if (!k) return;
+    total++;
+    const m = k.match(/^(.*?)(\d+)$/);
+    if (!m) return;
+    const key = m[1].toLowerCase();
+    if (!grup[key]) grup[key] = { prefix: m[1], jumlah: 0, max: 0, panjang: 0, berNol: false };
+    const g = grup[key];
+    g.jumlah++; g.max = Math.max(g.max, parseInt(m[2], 10)); g.panjang = Math.max(g.panjang, m[2].length);
+    if (m[2].length > 1 && m[2].charAt(0) === '0') g.berNol = true;
+  });
+  const top = Object.values(grup).sort((a, b) => b.jumlah - a.jumlah)[0];
+  if (!top || top.jumlah < 3 || top.jumlah < total * 0.5 || top.prefix.length > 12 || !/^[A-Za-z0-9\-_\/.]*$/.test(top.prefix)) return null;
+  return { prefix: top.prefix, digits: top.berNol ? Math.min(8, top.panjang) : 1, next: top.max + 1, jumlah: top.jumlah, total };
+}
 // Ambil n SKU baru sekaligus (atomik). Kalau penghitung tidak bisa diakses, pakai kode tertinggi di cabang ini.
 async function alokasiSku(n) {
   n = n || 1;
@@ -7216,8 +7237,9 @@ async function alokasiSku(n) {
     return await db.runTransaction(async tx => {
       const snap = await tx.get(ref);
       const d = snap.exists ? snap.data() : {};
-      const prefix = d.prefix != null ? String(d.prefix) : SKU_DEFAULT.prefix;
-      const digits = Number(d.digits) > 0 ? Number(d.digits) : SKU_DEFAULT.digits;
+      const pola = snap.exists ? null : _skuDeteksiPola(); // belum pernah diatur -> ikuti pola kode yang sudah ada
+      const prefix = d.prefix != null ? String(d.prefix) : (pola ? pola.prefix : SKU_DEFAULT.prefix);
+      const digits = Number(d.digits) > 0 ? Number(d.digits) : (pola ? pola.digits : SKU_DEFAULT.digits);
       let next = Math.max(Number(d.next) || 1, _skuMaxLokal(prefix) + 1);
       const hasil = [];
       while (hasil.length < n) {
@@ -7231,8 +7253,9 @@ async function alokasiSku(n) {
     });
   } catch (e) {
     console.warn('[SKU] penghitung tidak bisa diakses, pakai kode tertinggi di cabang ini:', e);
-    const prefix = (_skuKonfig && _skuKonfig.prefix != null) ? String(_skuKonfig.prefix) : SKU_DEFAULT.prefix;
-    const digits = (_skuKonfig && Number(_skuKonfig.digits) > 0) ? Number(_skuKonfig.digits) : SKU_DEFAULT.digits;
+    const polaF = _skuDeteksiPola();
+    const prefix = (_skuKonfig && _skuKonfig.prefix != null) ? String(_skuKonfig.prefix) : (polaF ? polaF.prefix : SKU_DEFAULT.prefix);
+    const digits = (_skuKonfig && Number(_skuKonfig.digits) > 0) ? Number(_skuKonfig.digits) : (polaF ? polaF.digits : SKU_DEFAULT.digits);
     let next = _skuMaxLokal(prefix) + 1;
     const hasil = [];
     while (hasil.length < n) { const kode = _skuPad(prefix, digits, next++); if (!_skuSudahDipakai(kode)) hasil.push(kode); }
@@ -7244,29 +7267,43 @@ async function alokasiSku(n) {
 async function refreshHintSku() {
   const el = document.getElementById('itemKodeHint');
   if (!el) return;
-  try { const snap = await db.collection('settings').doc('skuCounter').get(); _skuKonfig = snap.exists ? snap.data() : {}; }
-  catch (_) { _skuKonfig = _skuKonfig || {}; }
-  const prefix = _skuKonfig.prefix != null ? String(_skuKonfig.prefix) : SKU_DEFAULT.prefix;
-  const digits = Number(_skuKonfig.digits) > 0 ? Number(_skuKonfig.digits) : SKU_DEFAULT.digits;
+  let ada = false;
+  try { const snap = await db.collection('settings').doc('skuCounter').get(); ada = snap.exists; _skuKonfig = ada ? snap.data() : {}; }
+  catch (_) { _skuKonfig = _skuKonfig || {}; ada = !!(_skuKonfig && _skuKonfig.prefix != null); }
+  const pola = ada ? null : _skuDeteksiPola();
+  const prefix = _skuKonfig.prefix != null ? String(_skuKonfig.prefix) : (pola ? pola.prefix : SKU_DEFAULT.prefix);
+  const digits = Number(_skuKonfig.digits) > 0 ? Number(_skuKonfig.digits) : (pola ? pola.digits : SKU_DEFAULT.digits);
   const next = Math.max(Number(_skuKonfig.next) || 1, _skuMaxLokal(prefix) + 1);
-  el.innerHTML = `Kosongkan kolom Kode untuk <b>SKU otomatis</b>. SKU berikutnya: <span class="mono"><b>${esc(_skuPad(prefix, digits, next))}</b></span>`;
+  el.innerHTML = `Kosongkan kolom Kode untuk <b>SKU otomatis</b>. SKU berikutnya: <span class="mono"><b>${esc(_skuPad(prefix, digits, next))}</b></span>${pola ? ' <span style="opacity:.8;">(mengikuti pola kode yang sudah ada)</span>' : ''}`;
 }
 // Pengaturan format (admin)
 async function bukaFormatSku() {
   if (!(currentUserData && currentUserData.role === 'admin')) { showToast('Hanya admin yang bisa mengubah format SKU', true); return; }
-  await refreshHintSku();
+  let ada = false;
+  try { const snap = await db.collection('settings').doc('skuCounter').get(); ada = snap.exists; _skuKonfig = ada ? snap.data() : {}; } catch (_) { _skuKonfig = _skuKonfig || {}; }
+  const pola = ada ? null : _skuDeteksiPola();
   const k = _skuKonfig || {};
-  const prefix = k.prefix != null ? String(k.prefix) : SKU_DEFAULT.prefix;
+  const prefix = k.prefix != null ? String(k.prefix) : (pola ? pola.prefix : SKU_DEFAULT.prefix);
   document.getElementById('skuPrefix').value = prefix;
-  document.getElementById('skuDigits').value = Number(k.digits) > 0 ? Number(k.digits) : SKU_DEFAULT.digits;
+  document.getElementById('skuDigits').value = Number(k.digits) > 0 ? Number(k.digits) : (pola ? pola.digits : SKU_DEFAULT.digits);
   document.getElementById('skuNext').value = Math.max(Number(k.next) || 1, _skuMaxLokal(prefix) + 1);
   previewFormatSku();
   document.getElementById('skuFormatModalBg').classList.add('show');
 }
+// Isi form dari pola kode barang yang sudah ada
+function deteksiPolaSkuDariKode() {
+  const pola = _skuDeteksiPola();
+  if (!pola) { showToast('Tidak ada pola kode yang dominan di Master Barang cabang ini (butuh minimal 3 barang berpola sama, <awalan><angka>).', true); return; }
+  document.getElementById('skuPrefix').value = pola.prefix;
+  document.getElementById('skuDigits').value = pola.digits;
+  document.getElementById('skuNext').value = pola.next;
+  previewFormatSku();
+  showToast(`Pola terdeteksi dari ${pola.jumlah} dari ${pola.total} barang. Periksa lalu klik Simpan.`);
+}
 function tutupFormatSku() { document.getElementById('skuFormatModalBg').classList.remove('show'); }
 function previewFormatSku() {
   const prefix = document.getElementById('skuPrefix').value;
-  const digits = Math.min(8, Math.max(3, Number(document.getElementById('skuDigits').value) || SKU_DEFAULT.digits));
+  const digits = Math.min(8, Math.max(1, Number(document.getElementById('skuDigits').value) || SKU_DEFAULT.digits));
   const next = Math.max(1, Math.floor(Number(document.getElementById('skuNext').value) || 1));
   document.getElementById('skuPreview').textContent = 'Contoh SKU: ' + _skuPad(prefix, digits, next) + ', ' + _skuPad(prefix, digits, next + 1) + ', ...';
 }
@@ -7275,7 +7312,7 @@ async function simpanFormatSku() {
   const digits = Number(document.getElementById('skuDigits').value);
   const next = Math.floor(Number(document.getElementById('skuNext').value));
   if (!/^[A-Za-z0-9\-_\/.]{0,12}$/.test(prefix)) { showToast('Awalan hanya boleh huruf, angka, - _ / . (maksimal 12 karakter)', true); return; }
-  if (!(digits >= 3 && digits <= 8)) { showToast('Jumlah digit harus antara 3 dan 8', true); return; }
+  if (!(digits >= 1 && digits <= 8)) { showToast('Jumlah digit harus antara 1 dan 8', true); return; }
   if (!(next >= 1)) { showToast('Nomor berikutnya minimal 1', true); return; }
   try {
     await db.collection('settings').doc('skuCounter').set({ prefix, digits, next, updatedAt: new Date().toISOString() }, { merge: true });
